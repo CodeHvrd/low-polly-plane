@@ -89,6 +89,7 @@ import { CameraRig, CameraMode } from './cameraRig.js';
 import { Trail } from './trail.js';
 import { Effects } from './effects.js';
 import { RunController, PHASE } from './RunController.js';
+import { canConfirmResultReset } from './runGuards.js';
 import { MODE, MODE_LIST, HAS_MODE_CHOICE, setMode, hasMode } from '../modes/index.js';
 
 import { UI, show, hide, setText, showBootError } from '../ui/dom.js';
@@ -99,6 +100,7 @@ import { ResultScreen } from '../ui/resultScreen.js';
 import { Shop } from '../ui/shop.js';
 import { AircraftSelector } from '../ui/aircraftSelector.js';
 import { TouchControls } from '../ui/touchControls.js';
+import { CampaignTutorial } from '../ui/campaignTutorial.js';
 import { evaluateMissions, advanceCompletedMission, recordFlightProgress } from './missions.js';
 import { STORY_LEVELS, getStoryLevel, evaluateStoryResult, sanitizeStorySave } from '../modes/storyLevels.js';
 import { preloadStoryProps, buildStoryProps, disposeStoryProps } from '../world/storyProps.js';
@@ -129,12 +131,24 @@ export class Game {
     this.lastTime = 0;
     /** Acumulador para el tope de tiempo del resultado. */
     this.resultTimer = null;
+    /** Evita acreditar/finalizar dos veces el mismo vuelo o reiniciarlo antes de guardar. */
+    this._runFinalized = false;
+    /** Sello de tiempo (ms) en el que se mostró la pantalla de resultado. */
+    this._resultShownAt = 0;
     /** Misiones completadas durante el vuelo actual para evitar toasts duplicados. */
     this._completedThisFlight = new Set();
     /** Nivel activo del Modo Historia (null = Modo Endless). */
     this.activeStoryLevel = null;
 
     this.overlays = new Overlays();
+    this.tutorial = new CampaignTutorial({
+      onComplete: () => {
+        if (STATE.story) {
+          STATE.story.tutorialSeen = true;
+          this.persist(true);
+        }
+      },
+    });
     this.ads = new AdManager({
       onPauseForAd: (active) => {
         if (active && !this.paused && this.controller?.phase === PHASE.FLYING) {
@@ -472,6 +486,9 @@ export class Game {
       clearTimeout(this.resultTimer);
       this.resultTimer = null;
     }
+    this._runFinalized = false;
+    this._resultShownAt = 0;
+    this.tutorial?.hide();
 
     this.controller.setRecordBaseline(STATE.bestDistance);
     this.controller.reset();
@@ -533,6 +550,13 @@ export class Game {
 
   /** Fin de vuelo: aplica recompensas y muestra el resultado. */
   finishRun() {
+    if (this._runFinalized) return;
+    this._runFinalized = true;
+    if (this.resultTimer) {
+      clearTimeout(this.resultTimer);
+      this.resultTimer = null;
+    }
+    this.tutorial?.onFlightEnd();
     /*
      * Se recuerda el tramo alcanzado para el próximo lanzamiento: si el avión
      * murió en el tramo 4, el neutro del siguiente tiro tiene que ser el del 4 y
@@ -723,6 +747,7 @@ export class Game {
 
     // El HUD queda visible de fondo mostrando las cifras finales.
     this.overlays.showResult();
+    this._resultShownAt = performance.now();
     this._syncDoubleCoinsButton?.();
     music.setModo('menu');
 
@@ -1026,7 +1051,14 @@ export class Game {
     this.enterLaunchMode();
 
     const banner = UI.storyHintBanner || document.getElementById('story-hint-banner');
-    if (banner) {
+    const showTutorial = !STATE.story?.tutorialSeen;
+    if (showTutorial) {
+      banner?.classList.add('hidden');
+      this.tutorial?.start({
+        isTouch: isTouchDevice(),
+        cursorFollow: Boolean(STATE.cursorFollow),
+      });
+    } else if (banner) {
       banner.textContent = `🗺️ Nivel ${lvl.number}: ${lvl.name} — ${lvl.hint}`;
       banner.classList.remove('hidden');
     }
@@ -1034,6 +1066,7 @@ export class Game {
 
   /** Sale del Modo Historia y vuelve a la configuración Endless estándar. */
   exitStoryMode() {
+    this.tutorial?.hide();
     if (!this.activeStoryLevel) return;
     this.activeStoryLevel = null;
     this.controller?.setFinishDistance(null);
@@ -1590,6 +1623,7 @@ export class Game {
    */
   exitLaunchMode() {
     if (!this.controller.canAimEditable) return false;
+    this.tutorial?.hide();
     music.setModo('menu');
     if (this.controller.phase === PHASE.AIMING) this.controller.cancelAim();
     this.aiming.setPreviewEnabled(false);
@@ -1757,6 +1791,7 @@ export class Game {
        * Al pausar se suelta el cursor: si el jugador tenía una dirección tomada,
        * al reanudar no debe seguir aplicándose sola.
        */
+      this.tutorial?.hide();
       setPointerFollow(false);
       this.renderMisiones();
     } else {
@@ -2289,6 +2324,7 @@ export class Game {
             ...(Array.isArray(rawStars._usedAircraft) ? rawStars._usedAircraft : []),
             ...(Array.isArray(localStory.usedAircraft) ? localStory.usedAircraft : []),
           ])],
+          tutorialSeen: Boolean(localStory.tutorialSeen || prof.story.endless_unlocked || Number(prof.story.unlocked_level ?? 1) > 1),
         } : localSave.story,
         missions: prof.missions ? {
           active: prof.missions.active_ids?.length ? prof.missions.active_ids : (localSave.missions?.active ?? []),
@@ -3813,6 +3849,7 @@ export class Game {
       if (this.controller.phase === PHASE.AIMING) {
         AimFeedback.show();
         this.band.setVisible(true);
+        this.tutorial?.onAimDragStart();
       }
     });
 
@@ -3853,6 +3890,9 @@ export class Game {
         return;
       }
       this.controller.endAim();
+      if (this.controller.phase !== PHASE.FLYING) {
+        this.tutorial?.onAimDragCancel();
+      }
       void e;
     });
 
@@ -3860,6 +3900,7 @@ export class Game {
       this.band.setVisible(false);
       AimFeedback.hide();
       this.controller.cancelAim();
+      this.tutorial?.onAimDragCancel();
     });
 
     // ── Teclado ──
@@ -3936,10 +3977,24 @@ export class Game {
       const isConfirm = e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter';
       if (!isConfirm) return;
 
-      // Resultado visible → reiniciar.
+      // Resultado visible → reiniciar (solo tras finalizar el vuelo y pasar el margen de gracia).
       if (this.controller.canReset()) {
         e.preventDefault();
+        const gate = canConfirmResultReset({
+          canReset: true,
+          runFinalized: this._runFinalized,
+          isResultScreen: this.overlays.current === Screen.RESULT,
+          resultVisible: ResultScreen.visible,
+          isRepeat: e.repeat,
+          elapsedSinceResultMs: performance.now() - (this._resultShownAt || 0),
+          isStoryVictory: Boolean(this.activeStoryLevel && this._nextStoryAction),
+        });
+        if (!gate.allow) return;
         this._runWithInterstitialCheck(() => {
+          if (this.activeStoryLevel) {
+            this.startStoryLevel(this.activeStoryLevel.number);
+            return;
+          }
           this.startRun({ fade: true });
         });
         return;
@@ -4055,6 +4110,11 @@ export class Game {
     switch (name) {
       case 'phase':
         if (payload.phase === PHASE.FLYING) {
+          this._runFinalized = false;
+          this.tutorial?.onLaunch({
+            isTouch: isTouchDevice(),
+            cursorFollow: Boolean(STATE.cursorFollow),
+          });
           /*
            * Se activa acá y no sólo en `launch()`: así queda cubierto cualquier
            * camino que inicie un vuelo (un reinicio, una repetición, un salto de
@@ -4260,7 +4320,9 @@ export class Game {
           sfx.missionComplete();
           music.setModo('menu');
           this.overlays.flash(0.25);
-          this.scheduleResult();
+          // Al cruzar la meta de Campaña no hay deslizamiento: acreditar progreso y
+          // monedas de inmediato para que ninguna tecla pueda cancelar el resultado.
+          this.finishRun();
           break;
         }
         const severity = clamp(payload.speed / 30, 0, 1);
@@ -4338,6 +4400,9 @@ export class Game {
     if (this.controller.phase === PHASE.FLYING && this.controller.flight) {
       const fl = this.controller.flight;
       this.effects.updateSpeedLines(fl.x, fl.y, fl.z, fl.vx, fl.vy, fl.vz, dt);
+      if (this.tutorial?.isActive) {
+        this.tutorial.onFlightTick(dt, fl.steer ?? 0, fl.nose ?? 0);
+      }
     } else {
       this.effects.updateSpeedLines(0, 0, 0, 0, 0, 0, dt);
     }

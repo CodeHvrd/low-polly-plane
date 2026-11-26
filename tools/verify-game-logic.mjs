@@ -40,6 +40,11 @@ import {
   shouldShowBanner,
   sanitizeAdsState,
 } from '../js/game/adPolicy.js';
+import {
+  RESULT_KEY_GRACE_MS,
+  RESULT_VICTORY_GRACE_MS,
+  canConfirmResultReset,
+} from '../js/game/runGuards.js';
 
 let passed = 0;
 const failures = [];
@@ -825,6 +830,75 @@ section('15. Política de Anuncios y Anti-Saturación');
     !shouldShowBanner('aim', 800).show &&
     shouldShowBanner('standby', 800).show &&
     !shouldShowBanner('standby', 420).show);
+}
+
+// ── 16. Guarda de fin de vuelo (bug Espacio en Nivel 5) y Tutorial ──
+section('16. Guarda de Espacio al cruzar meta y Tutorial de Campaña');
+{
+  const beforeFinalize = canConfirmResultReset({
+    canReset: true,
+    runFinalized: false,
+    isResultScreen: false,
+    resultVisible: false,
+    elapsedSinceResultMs: 0,
+    isStoryVictory: true,
+  });
+  check('Espacio justo al cruzar meta (antes de finishRun) NO reinicia ni cancela monedas/progreso',
+    !beforeFinalize.allow && beforeFinalize.reason === 'result_not_ready');
+
+  const duringGrace = canConfirmResultReset({
+    canReset: true,
+    runFinalized: true,
+    isResultScreen: true,
+    resultVisible: true,
+    elapsedSinceResultMs: RESULT_KEY_GRACE_MS - 100,
+    isStoryVictory: false,
+  });
+  check('Espacio dentro del margen de gracia tras mostrar resultado es ignorado',
+    !duringGrace.allow && duringGrace.reason === 'grace_window');
+
+  const duringVictoryGrace = canConfirmResultReset({
+    canReset: true,
+    runFinalized: true,
+    isResultScreen: true,
+    resultVisible: true,
+    elapsedSinceResultMs: RESULT_KEY_GRACE_MS + 100,
+    isStoryVictory: true,
+  });
+  check('Victoria de Campaña mantiene margen de gracia ampliado',
+    !duringVictoryGrace.allow && duringVictoryGrace.reason === 'grace_window');
+
+  const repeatKey = canConfirmResultReset({
+    canReset: true,
+    runFinalized: true,
+    isResultScreen: true,
+    resultVisible: true,
+    isRepeat: true,
+    elapsedSinceResultMs: RESULT_VICTORY_GRACE_MS + 500,
+    isStoryVictory: true,
+  });
+  check('auto-repeat de tecla no cierra el resultado',
+    !repeatKey.allow && repeatKey.reason === 'key_repeat');
+
+  const afterGrace = canConfirmResultReset({
+    canReset: true,
+    runFinalized: true,
+    isResultScreen: true,
+    resultVisible: true,
+    elapsedSinceResultMs: RESULT_VICTORY_GRACE_MS + 50,
+    isStoryVictory: true,
+  });
+  check('tras finalizar y pasar el margen de gracia, Espacio/Enter sí habilita reinicio',
+    afterGrace.allow === true);
+
+  const freshStory = sanitizeStorySave(null);
+  check('usuario nuevo de Campaña arranca con tutorialSeen = false', freshStory.tutorialSeen === false);
+
+  const veteranStory = sanitizeStorySave({ unlockedLevel: 3, stars: { 'story-1': 2 } });
+  check('jugador con progreso previo arranca con tutorialSeen = true', veteranStory.tutorialSeen === true);
+
+  const explicitSeen = sanitizeStorySave({ unlockedLevel: 1, tutorialSeen: true });
+  check('sanitizeStorySave respeta tutorialSeen explícito', explicitSeen.tutorialSeen === true);
 }
 
 // ── Resumen ─────────────────────────────────────────────────

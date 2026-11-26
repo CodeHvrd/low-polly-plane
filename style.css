@@ -4920,3 +4920,327 @@ body:has(#account-panel:not(.hidden)) #shop-dock {
   color: #fecaca;
   word-break: break-word;
 }
+
+
+/* ── Tutorial interactivo primera vez en Modo Campaña ──────── */
+.campaign-tutorial {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  transition: opacity 0.25s ease;
+}
+
+.campaign-tutorial.hidden {
+  display: none !important;
+}
+
+.campaign-tutorial.tut-dimmed {
+  opacity: 0.14;
+}
+
+.campaign-tutorial.step-aim {
+  justify-content: center;
+  padding-top: 10vh;
+}
+
+.campaign-tutorial.step-glide {
+  justify-content: flex-start;
+  padding-top: max(112px, env(safe-area-inset-top) + 92px);
+}
+
+.tut-stage {
+  position: relative;
+  width: 210px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tut-aim-demo,
+.tut-glide-demo {
+  display: none;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.campaign-tutorial.step-aim .tut-aim-demo {
+  display: flex;
+}
+
+.campaign-tutorial.step-glide.mode-drag .tut-glide-drag {
+  display: flex;
+}
+
+.campaign-tutorial.step-glide.mode-keys .tut-glide-keys {
+  display: flex;
+}
+
+/* Paso 1: pista de arrastre hacia atrás */
+.tut-drag-track {
+  position: relative;
+  width: 150px;
+  height: 76px;
+}
+
+.tut-drag-dot {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.85);
+}
+
+.tut-drag-line {
+  position: absolute;
+  right: 22px;
+  top: 19px;
+  width: 108px;
+  height: 0;
+  border-top: 2px dashed rgba(0, 229, 255, 0.72);
+  transform-origin: right center;
+  transform: rotate(-22deg);
+}
+
+.tut-drag-arrow {
+  position: absolute;
+  left: 16px;
+  bottom: 8px;
+  font-size: 1.1rem;
+  color: var(--cyan);
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.8);
+}
+
+.tut-pointer {
+  position: absolute;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65));
+  will-change: transform, opacity;
+}
+
+.tut-ripple {
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--cyan);
+  opacity: 0;
+  transform: translate(-35%, -35%) scale(0.4);
+}
+
+.tut-pointer-aim {
+  right: 22px;
+  top: 22px;
+  animation: tutAimDrag 2.1s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.tut-pointer-aim .tut-ripple {
+  animation: tutAimRipple 2.1s ease-out infinite;
+}
+
+@keyframes tutAimDrag {
+  0%   { transform: translate(0, 0) scale(1.06); opacity: 0; }
+  12%  { transform: translate(0, 0) scale(0.92); opacity: 1; }
+  62%  { transform: translate(-102px, 42px) scale(0.92); opacity: 1; }
+  76%  { transform: translate(-102px, 42px) scale(1.1); opacity: 0.95; }
+  92%  { transform: translate(-102px, 42px) scale(1.1); opacity: 0; }
+  100% { transform: translate(0, 0) scale(1.06); opacity: 0; }
+}
+
+@keyframes tutAimRipple {
+  0%, 8%  { opacity: 0; transform: translate(-35%, -35%) scale(0.35); }
+  18%     { opacity: 0.95; transform: translate(-35%, -35%) scale(0.9); }
+  40%     { opacity: 0; transform: translate(-35%, -35%) scale(1.7); }
+  100%    { opacity: 0; transform: translate(-35%, -35%) scale(1.7); }
+}
+
+/* Paso 2 (móvil / cursor): deslizar para planear y girar */
+.tut-glide-ring {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 2px dashed rgba(0, 229, 255, 0.55);
+  background: radial-gradient(circle, rgba(0, 229, 255, 0.12) 0%, rgba(10, 14, 26, 0.25) 100%);
+  box-shadow: 0 0 22px rgba(0, 229, 255, 0.22);
+}
+
+.tut-dir-mark {
+  position: absolute;
+  font-size: 0.65rem;
+  color: rgba(0, 229, 255, 0.82);
+}
+.tut-dir-up    { top: 4px; left: 50%; transform: translateX(-50%); }
+.tut-dir-down  { bottom: 4px; left: 50%; transform: translateX(-50%); }
+.tut-dir-left  { left: 6px; top: 50%; transform: translateY(-50%); }
+.tut-dir-right { right: 6px; top: 50%; transform: translateY(-50%); }
+
+.tut-pointer-glide {
+  left: 50%;
+  top: 50%;
+  animation: tutGlideOrbit 2.6s ease-in-out infinite;
+}
+
+@keyframes tutGlideOrbit {
+  0%   { transform: translate(-12px, -6px); }
+  25%  { transform: translate(-48px, -18px); }
+  50%  { transform: translate(24px, -18px); }
+  75%  { transform: translate(-12px, -36px); }
+  100% { transform: translate(-12px, -6px); }
+}
+
+/* Paso 2 (escritorio teclado): WASD + cursor */
+.tut-keys-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.tut-keys-row {
+  display: flex;
+  gap: 5px;
+}
+
+.tut-key {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 229, 255, 0.55);
+  background: rgba(10, 14, 26, 0.85);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.28);
+}
+
+.tut-key-w { animation: tutKeyPulse 2.4s ease-in-out infinite 0s; }
+.tut-key-a { animation: tutKeyPulse 2.4s ease-in-out infinite 0.8s; }
+.tut-key-d { animation: tutKeyPulse 2.4s ease-in-out infinite 1.6s; }
+
+@keyframes tutKeyPulse {
+  0%, 100% { background: rgba(10, 14, 26, 0.85); color: var(--text); transform: translateY(0); }
+  15%, 30% { background: rgba(0, 229, 255, 0.28); color: #fff; border-color: var(--cyan); transform: translateY(2px); }
+}
+
+.tut-pointer-keys {
+  left: 50%;
+  top: 50%;
+  animation: tutKeysCursor 2.4s ease-in-out infinite;
+}
+
+@keyframes tutKeysCursor {
+  0%, 30%  { transform: translate(-6px, -24px); }
+  35%, 63% { transform: translate(-44px, 14px); }
+  68%, 96% { transform: translate(32px, 14px); }
+  100%     { transform: translate(-6px, -24px); }
+}
+
+/* Tarjeta compacta con texto + botón Omitir */
+.tut-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 430px);
+  padding: 9px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  background: rgba(10, 14, 26, 0.86);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5), 0 0 18px rgba(0, 229, 255, 0.18);
+  pointer-events: none;
+}
+
+.tut-badge {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 229, 255, 0.18);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  color: var(--cyan);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.tut-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.tut-title {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1.25;
+}
+
+.tut-sub {
+  font-size: 0.68rem;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.tut-skip-btn {
+  pointer-events: auto;
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 0.64rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.tut-skip-btn:hover {
+  color: #fff;
+  border-color: var(--cyan);
+  background: rgba(0, 229, 255, 0.14);
+}
+
+@media (max-height: 520px) {
+  .campaign-tutorial.step-glide {
+    padding-top: 66px;
+    gap: 6px;
+  }
+  .tut-stage {
+    height: 92px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tut-pointer-aim,
+  .tut-pointer-aim .tut-ripple,
+  .tut-pointer-glide,
+  .tut-pointer-keys,
+  .tut-key-w,
+  .tut-key-a,
+  .tut-key-d {
+    animation: none;
+  }
+}

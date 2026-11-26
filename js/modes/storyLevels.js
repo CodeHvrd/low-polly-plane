@@ -281,7 +281,10 @@ export function sanitizeStorySave(raw) {
     }
   }
 
-  return { unlockedLevel, endlessUnlocked, stars, usedAircraft: [...usedSet] };
+  const hasProgress = unlockedLevel > 1 || endlessUnlocked || Object.values(stars).some((v) => v > 0);
+  const tutorialSeen = typeof raw?.tutorialSeen === 'boolean' ? raw.tutorialSeen : hasProgress;
+
+  return { unlockedLevel, endlessUnlocked, stars, usedAircraft: [...usedSet], tutorialSeen };
 }
 
 /**
