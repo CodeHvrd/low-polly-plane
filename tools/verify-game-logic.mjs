@@ -45,6 +45,7 @@ import {
   RESULT_VICTORY_GRACE_MS,
   canConfirmResultReset,
 } from '../js/game/runGuards.js';
+import { mapPlatformLang, isPlaygamaMode } from '../js/platform/playgamaBridge.js';
 
 let passed = 0;
 const failures = [];
@@ -653,6 +654,29 @@ section('12. Detección de Near Miss (Vuelo rasante)');
   }];
   check('no colisiona contra la esquina invisible superior de una aguja (spire)', findCollision(spireCase, 2374.1, 9.8, -7.8, 0.7) === null);
   check('en su lugar otorga un Near Miss justo', findNearMiss(spireCase, 2374.1, 9.8, -7.8, 0.7, 2.4)?.id === 999);
+
+  // Caso reportado con captura: roca en x=35918.7 y=1.3..22.1 z=12.5 contra avión pasando por arriba en y=22.8 z=2.3
+  const rockCase = [{
+    id: 1000,
+    type: 'rock',
+    x: 35918.7,
+    z: 12.5,
+    aabb: { minX: 35906.7, maxX: 35930.7, minY: 1.3, maxY: 22.1, minZ: 0.5, maxZ: 24.5 },
+  }];
+  check('no colisiona contra aire invisible por encima de una roca (y=22.8 sobre techo 22.1)',
+    findCollision(rockCase, 35919.0, 22.8, 2.3, 0.7) === null);
+  check('no colisiona contra la esquina lateral superior del hombro de la roca',
+    findCollision(rockCase, 35919.0, 18.0, 2.3, 0.7) === null);
+  check('sí colisiona al impactar el cuerpo sólido central de la roca',
+    findCollision(rockCase, 35918.7, 10.0, 12.5, 0.7)?.id === 1000);
+
+  // A 35 km las rocas deben mantener su tamaño acotado (progress clamped)
+  const farCourse = generateCourse({ from: 35500, to: 36500 });
+  const farRocks = farCourse.filter((o) => o.type === 'rock');
+  const maxFarRockRadius = farRocks.reduce((m, r) => Math.max(m, r.params?.radius ?? 0), 0);
+  check('a 35 km las rocas mantienen un radio acotado (<= 8 m)',
+    farRocks.length > 0 && maxFarRockRadius <= 8,
+    `${farRocks.length} rocas, radio máx ${maxFarRockRadius.toFixed(1)}m`);
 }
 
 // ── 13. Sistema de Misiones Tripartitas (Calibradas a 3-4 partidas) ──
@@ -899,6 +923,13 @@ section('16. Guarda de Espacio al cruzar meta y Tutorial de Campaña');
 
   const explicitSeen = sanitizeStorySave({ unlockedLevel: 1, tutorialSeen: true });
   check('sanitizeStorySave respeta tutorialSeen explícito', explicitSeen.tutorialSeen === true);
+
+  check('mapPlatformLang mapea idiomas de Playgama (es/en/pt-BR/otros)',
+    mapPlatformLang('es-AR') === 'es' &&
+    mapPlatformLang('pt-BR') === 'br' &&
+    mapPlatformLang('en-US') === 'en' &&
+    mapPlatformLang('ru') === 'en');
+  check('isPlaygamaMode devuelve false fuera del navegador/portal', isPlaygamaMode() === false);
 }
 
 // ── Resumen ─────────────────────────────────────────────────

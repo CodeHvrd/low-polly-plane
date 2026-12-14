@@ -17,11 +17,18 @@
 import { suspendAudio, resumeAudio } from '../core/audio.js';
 import { music } from '../core/music.js';
 import { AD_PLACEMENTS, shouldShowBanner } from '../game/adPolicy.js';
+import {
+  showBridgeInterstitial,
+  showBridgeRewarded,
+  showBridgeBanner,
+  hideBridgeBanner,
+} from '../platform/playgamaBridge.js';
 
 const PREVIEW_STORAGE_KEY = 'papercrash.adsPreview';
 
 function isPreviewEnabled() {
   if (typeof window === 'undefined') return false;
+  if (window.bridge || window.__PLAYGAMA_BUILD__ === true) return false;
   try {
     const q = new URLSearchParams(window.location.search);
     if (q.get('adsPreview') === '1') {
@@ -56,6 +63,21 @@ function detectProvider(previewFallback) {
 
   if (window.FlyOrCrashAdAdapter) {
     return { name: 'custom', adapter: window.FlyOrCrashAdAdapter };
+  }
+
+  if (window.bridge?.advertisement) {
+    const adv = window.bridge.advertisement;
+    return {
+      name: 'playgama',
+      adapter: {
+        isRewardedReady: () => adv.isRewardedSupported !== false,
+        isInterstitialReady: () => adv.isInterstitialSupported !== false,
+        showRewarded: (placement) => showBridgeRewarded(placement),
+        showInterstitial: (placement) => showBridgeInterstitial(placement),
+        showBanner: adv.isBannerSupported ? (pos, placement) => showBridgeBanner(pos, placement) : undefined,
+        hideBanner: adv.isBannerSupported ? () => hideBridgeBanner() : undefined,
+      },
+    };
   }
 
   if (window.PaperCrashNativeAds) {

@@ -23,7 +23,14 @@
  */
 import { Game, reportBootError } from './game/Game.js';
 import { BUILD } from './core/version.js';
+import { setLang } from './core/i18n.js';
 import { findMissingRequiredDom, showBootError } from './ui/dom.js';
+import {
+  initPlaygamaBridge,
+  isPlaygamaMode,
+  reportBridgeLoadingProgress,
+  signalGameReady,
+} from './platform/playgamaBridge.js';
 
 /** Espera a que el CDN de Three.js esté disponible (o falla con aviso). */
 function waitForThree(timeoutMs = 8000) {
@@ -69,23 +76,34 @@ function initPreloader() {
   };
   rafId = requestAnimationFrame(paint);
 
+  let bridgeReady = false;
+
   return {
+    setBridgeReady() {
+      bridgeReady = true;
+    },
     setTarget(v) {
       targetPct = Math.max(targetPct, Math.min(100, v));
+      if (bridgeReady) reportBridgeLoadingProgress(targetPct);
     },
     async finish() {
       targetPct = 100;
-      await new Promise((resolve) => {
-        const waitComplete = () => {
-          if (currentPct >= 99.5) {
-            if (pctEl) pctEl.textContent = '100%';
-            resolve();
-            return;
-          }
-          requestAnimationFrame(waitComplete);
-        };
-        waitComplete();
-      });
+      if (bridgeReady) reportBridgeLoadingProgress(100);
+      await Promise.race([
+        new Promise((resolve) => {
+          const waitComplete = () => {
+            if (currentPct >= 99.5) {
+              if (pctEl) pctEl.textContent = '100%';
+              resolve();
+              return;
+            }
+            requestAnimationFrame(waitComplete);
+          };
+          waitComplete();
+        }),
+        new Promise((resolve) => setTimeout(resolve, 650)),
+      ]);
+      if (pctEl) pctEl.textContent = '100%';
       await new Promise((r) => setTimeout(r, 120));
       document.body.classList.remove('is-booting');
       if (wrap) {
@@ -127,9 +145,13 @@ function boot() {
 
   preloader.setTarget(32);
 
-  // 2) ¿Está la librería 3D?
-  waitForThree()
-    .then(async () => {
+  // 2) Inicializar Playgama Bridge (si aplica) y verificar librería 3D.
+  Promise.all([initPlaygamaBridge(), waitForThree()])
+    .then(async ([bridgeState]) => {
+      if (bridgeState?.active) {
+        preloader.setBridgeReady();
+        if (bridgeState.language) setLang(bridgeState.language);
+      }
       preloader.setTarget(62);
       // 3) Arrancar. Cualquier fallo se muestra en pantalla en vez de
       //    dejar una pantalla negra muda.
@@ -139,9 +161,10 @@ function boot() {
       window.__escena = () => game.estadoEscena();
 
       preloader.setTarget(84);
-      const readyPromise = game.start();
+      const readyPromise = game.start(bridgeState);
       await readyPromise;
       await preloader.finish();
+      signalGameReady();
     })
     .catch((err) => {
       preloader.dismissImmediate();
@@ -167,7 +190,7 @@ if (document.readyState === 'loading') {
  * Si falla no se avisa al jugador: el juego funciona igual, sólo pierde la
  * instalación y el modo sin conexión. Un error acá no debe romper una partida.
  */
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !isPlaygamaMode()) {
   window.addEventListener('load', () => {
     /*
      * ── updateViaCache: none ──

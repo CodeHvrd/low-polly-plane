@@ -14,7 +14,16 @@
  */
 import { adaptQuality, renderer, scene, camera } from '../core/engine.js';
 import { onDrag, onKey, isTypingTarget, readFlightControls } from '../core/input.js';
-import { loadSave, persistSave, clearSave } from '../core/storage.js';
+import { loadSave, persistSave, clearSave, sanitizeSave } from '../core/storage.js';
+import {
+  isPlaygamaMode,
+  loadBridgeSave,
+  saveBridgeData,
+  onPlaygamaAudioChange,
+  onPlaygamaPauseChange,
+  signalGameplayStarted,
+  signalGameplayStopped,
+} from '../platform/playgamaBridge.js';
 import { initEnvironment, setStagePalette, stageName, stagePalette, updateEnvironmentScenery } from '../world/environment.js';
 import { buildLaunchPad } from '../world/launchpad.js';
 import { buildLauncher } from '../aircraft/launcher.js';
@@ -32,7 +41,7 @@ import { buildPickupMeshes, updatePickupMeshes, clearPickupMeshes, disposePickup
 import { initDirectionArrows, hideDirectionArrows, layDirectionArrows, tickDirectionArrows } from '../world/directionArrows.js';
 import { paramsFromSpec } from '../physics/flightModel.js';
 import { getSpec, AIRCRAFT_LIST } from '../physics/specs.js';
-import { AIM, ECONOMY, SIM, LAUNCH_POS, OBSTACLES, PICKUPS, PROPULSION, STAGES, TRAJECTORY, WORLD } from '../config.js';
+import { AIM, ECONOMY, SAVE, SIM, LAUNCH_POS, OBSTACLES, PICKUPS, PROPULSION, STAGES, TRAJECTORY, WORLD } from '../config.js';
 import { clamp, formatNumber } from '../core/math.js';
 import { sfx, unlock, setMuted, toggleMuted, isMuted, suspendAudio, resumeAudio } from '../core/audio.js';
 import { music, pistaParaTramo } from '../core/music.js';
@@ -151,9 +160,19 @@ export class Game {
     });
     this.ads = new AdManager({
       onPauseForAd: (active) => {
-        if (active && !this.paused && this.controller?.phase === PHASE.FLYING) {
-          this.setPaused(true);
+        if (active) {
+          if (!this.paused && this.controller?.phase === PHASE.FLYING) {
+            this.setPaused(true);
+          }
+          return;
         }
+        // Al cerrar una publicidad en Android/iOS, el iframe del juego puede no recibir `focus`.
+        // Restauramos el bucle de render y la cámara de inmediato para evitar pantalla congelada.
+        this._suspendBg = false;
+        this.lastTime = performance.now();
+        this.cameraRig?.applyAspect?.();
+        try { window.focus?.(); } catch { /* noop */ }
+        try { renderer.render(scene, camera); } catch { /* noop */ }
       },
     });
     this.overlays.onChange = (screen) => this.ads.syncBanner(screen, STATE.ads);
@@ -245,7 +264,8 @@ export class Game {
   }
 
   // ── Arranque ──────────────────────────────────────────────
-  start() {
+  start(bridgeState = null) {
+    const playgama = isPlaygamaMode();
     hydrate(loadSave(UPGRADE_IDS, AIRCRAFT_LIST.map((s) => s.id)));
     if (STATE.cursorFollow === null || STATE.cursorFollow === undefined) {
       STATE.cursorFollow = isTouchDevice();
@@ -254,12 +274,47 @@ export class Game {
     this.touch?.setFollowMode(Boolean(STATE.cursorFollow));
     this.syncOptionsPanel();
     initUpgradeLevels();
-    setMuted(STATE.muted ?? false);
+    if (playgama && bridgeState && bridgeState.isAudioEnabled === false) {
+      setMuted(true);
+      music.setMudo(true);
+    } else {
+      setMuted(STATE.muted ?? false);
+    }
     this.syncMuteButton();
     this.applyOrientation(STATE.orientationPref ?? 'auto', false);
 
-    // 1) Abrir primero el Gate/Login antes de revelar el lobby si aún no ingresó.
-    {
+    // En Playgama/portales: prohibido pedir login externo al arrancar, salir de ventana o forzar SW.
+    if (playgama) {
+      document.getElementById('btn-account')?.classList.add('hidden');
+      document.getElementById('btn-exit')?.classList.add('hidden');
+      document.getElementById('btn-options-update')?.closest('.options-row')?.classList.add('hidden');
+      onPlaygamaAudioChange((enabled) => {
+        if (!enabled) {
+          suspendAudio();
+          music.suspender();
+        } else if (!STATE.muted) {
+          resumeAudio();
+          if (!STATE.musicOff) music.reanudar();
+        }
+      });
+      onPlaygamaPauseChange((isPaused) => {
+        if (isPaused) {
+          suspendAudio();
+          music.suspender();
+          if (this.controller?.phase === PHASE.FLYING && !this.paused) {
+            this.setPaused(true);
+          }
+        } else {
+          this._suspendBg = false;
+          this.lastTime = performance.now();
+          this.cameraRig?.applyAspect?.();
+          if (!STATE.muted) resumeAudio();
+          if (!STATE.musicOff) music.reanudar();
+          try { window.focus?.(); } catch { /* noop */ }
+        }
+      });
+    } else {
+      // 1) Abrir primero el Gate/Login antes de revelar el lobby si aún no ingresó.
       const stAuth = getStoredAuth();
       const isGuest = !stAuth?.provider || stAuth.provider === 'guest' || !stAuth.token;
       let ack = false;
@@ -291,7 +346,25 @@ export class Game {
     this._syncAccountUi?.();
     this._syncQuickBar?.();
 
-    const remoteBoot = initRemoteBackend().then(async (res) => {
+    const remoteBoot = playgama
+      ? loadBridgeSave(SAVE.KEY).then((raw) => {
+          if (!this.running || !raw || this.controller.phase === PHASE.FLYING) return;
+          const clean = sanitizeSave(raw, UPGRADE_IDS, AIRCRAFT_LIST.map((s) => s.id));
+          if (clean.runs >= STATE.runs || clean.coins > STATE.coins || clean.bestDistance > STATE.bestDistance) {
+            hydrate(clean);
+            initUpgradeLevels();
+            initOwnedAircraft();
+            this.view.setType(this.getActiveAircraftId());
+            this.syncCoins();
+            this.selector.sync();
+            this.selector.syncDockLabel();
+            this.shop.sync();
+            this.renderMisiones();
+            this.syncAimCallout();
+            this._syncEndlessLockUi?.();
+          }
+        }).catch(() => {})
+      : initRemoteBackend().then(async (res) => {
       if (!this.running) return;
       this._syncAccountUi?.();
       if (res?.online) {
@@ -326,7 +399,7 @@ export class Game {
       if (this.running) this.rebuildStoryProps();
     }).catch(() => {});
 
-    this._initTelemetry();
+    if (!playgama) this._initTelemetry();
 
     // Promesa con tope de seguridad para no colgar la pantalla de carga si no hay red.
     this.whenReady = Promise.race([
@@ -408,12 +481,19 @@ export class Game {
     if (typeof window !== 'undefined') {
       window.addEventListener('pagehide', onBackground);
       window.addEventListener('pageshow', onForeground);
-      window.addEventListener('blur', () => {
-        if (isTouchDevice()) onBackground();
-      });
+      // No usar `blur` para suspender el render (`_suspendBg`) en móvil: al abrirse
+      // un anuncio o diálogo del portal el iframe pierde foco sin quedar oculto y en iOS
+      // nunca vuelve a disparar `focus`, dejando la imagen congelada al cerrar el anuncio.
       window.addEventListener('focus', () => {
         if (!document.hidden) onForeground();
       });
+      const wakeOnTouch = () => {
+        if (this._suspendBg && (typeof document === 'undefined' || !document.hidden)) {
+          onForeground();
+        }
+      };
+      window.addEventListener('pointerdown', wakeOnTouch, { capture: true, passive: true });
+      window.addEventListener('touchstart', wakeOnTouch, { capture: true, passive: true });
     }
   }
 
@@ -552,6 +632,7 @@ export class Game {
   finishRun() {
     if (this._runFinalized) return;
     this._runFinalized = true;
+    signalGameplayStopped();
     if (this.resultTimer) {
       clearTimeout(this.resultTimer);
       this.resultTimer = null;
@@ -648,7 +729,8 @@ export class Game {
 
     const avgFps = this._fpsFrames > 10 ? +(this._fpsSum / this._fpsFrames).toFixed(1) : null;
     const dbg = this.controller.impactDebug;
-    reportRunTelemetry({
+    if (!isPlaygamaMode()) {
+      reportRunTelemetry({
       deviceType: isTouchDevice() ? 'mobile' : 'desktop',
       platform: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : null,
       build: BUILD,
@@ -672,7 +754,8 @@ export class Game {
       crashZ: dbg?.pz ?? null,
       stageIndex: Math.max(0, this.currentStage ?? 0),
       avgFps,
-    });
+      });
+    }
 
     document.getElementById('story-hint-banner')?.classList.add('hidden');
     let storySummary = null;
@@ -868,15 +951,25 @@ export class Game {
   async _runWithInterstitialCheck(action) {
     if (this._interstitialRunning) return;
     const caps = this.ads.getCapabilities();
-    const decision = shouldShowInterstitial({
-      adsState: STATE.ads,
-      nowMs: Date.now(),
-      totalRuns: STATE.runs,
-      flightTimeSec: this._lastFlightTimeSec ?? 0,
-      justWatchedRewarded: Boolean(this._watchedRewardedThisResult),
-    });
+    const shouldShow = isPlaygamaMode()
+      ? Boolean(
+          caps.interstitialReady &&
+          !this._watchedRewardedThisResult &&
+          STATE.runs >= 2 &&
+          (this._lastFlightTimeSec ?? 0) >= 5,
+        )
+      : Boolean(
+          caps.interstitialReady &&
+          shouldShowInterstitial({
+            adsState: STATE.ads,
+            nowMs: Date.now(),
+            totalRuns: STATE.runs,
+            flightTimeSec: this._lastFlightTimeSec ?? 0,
+            justWatchedRewarded: Boolean(this._watchedRewardedThisResult),
+          }).show,
+        );
 
-    if (decision.show && caps.interstitialReady) {
+    if (shouldShow) {
       this._interstitialRunning = true;
       try {
         const res = await this.ads.showInterstitial(AD_PLACEMENTS.BETWEEN_RUNS_INTERSTITIAL);
@@ -895,6 +988,22 @@ export class Game {
   }
 
   persist(immediate = false) {
+    if (isPlaygamaMode()) {
+      const snap = toSaveObject(STATE);
+      if (this._cloudSyncTimer) {
+        clearTimeout(this._cloudSyncTimer);
+        this._cloudSyncTimer = null;
+      }
+      if (immediate) {
+        saveBridgeData(SAVE.KEY, snap).catch(() => {});
+      } else {
+        this._cloudSyncTimer = setTimeout(() => {
+          this._cloudSyncTimer = null;
+          saveBridgeData(SAVE.KEY, toSaveObject(STATE)).catch(() => {});
+        }, 800);
+      }
+      return;
+    }
     persistSave(STATE);
     if (this._cloudSyncTimer) {
       clearTimeout(this._cloudSyncTimer);
@@ -1791,6 +1900,7 @@ export class Game {
        * Al pausar se suelta el cursor: si el jugador tenía una dirección tomada,
        * al reanudar no debe seguir aplicándose sola.
        */
+      signalGameplayStopped();
       this.tutorial?.hide();
       setPointerFollow(false);
       this.renderMisiones();
@@ -1801,6 +1911,7 @@ export class Game {
        * Sin esto, el primer frame al reanudar recibiría un dt enorme y la física
        * daría un salto.
        */
+      if (this.controller?.phase === PHASE.FLYING) signalGameplayStarted();
       this.lastTime = performance.now();
       setPointerFollow(STATE.cursorFollow);
       this.touch?.setFollowMode(Boolean(STATE.cursorFollow));
@@ -2514,6 +2625,7 @@ export class Game {
 
     this._pendingChallengePromise = null;
     this._refreshRemoteChallenge = (force = false) => {
+      if (isPlaygamaMode()) return Promise.resolve(null);
       if (this._pendingChallengePromise && !force) return this._pendingChallengePromise;
       this._remoteChallenge = null;
       const p = startRemoteRun({
@@ -2875,6 +2987,11 @@ export class Game {
       };
 
       const reqId = (cont._rankReqId = (cont._rankReqId || 0) + 1);
+      if (isPlaygamaMode()) {
+        const localItems = leerRankingFiltrado(period).slice(0, limit);
+        paintRows(localItems, false);
+        return;
+      }
       // Los invitados solo participan en el ranking diario: no consultar ni mezclar otros períodos.
       if (isGuest && period !== 'daily') {
         paintRows([], true, 'Creá una cuenta para competir en este ranking.');
@@ -4111,6 +4228,7 @@ export class Game {
       case 'phase':
         if (payload.phase === PHASE.FLYING) {
           this._runFinalized = false;
+          signalGameplayStarted();
           this.tutorial?.onLaunch({
             isTouch: isTouchDevice(),
             cursorFollow: Boolean(STATE.cursorFollow),
@@ -4135,6 +4253,7 @@ export class Game {
           this.overlays.set(Screen.PLAYING);
           this.trail.clear();
         } else if (payload.phase === PHASE.IDLE) {
+          signalGameplayStopped();
           // Al terminar el vuelo se suelta el cursor: si no, el avión del próximo
           // lanzamiento ya saldría girando hacia donde quedó el mouse.
           // Se apaga durante el reposo y se vuelve a aplicar al lanzar.

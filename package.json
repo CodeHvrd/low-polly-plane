@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node tools/verify-physics.mjs && node tools/verify-game-logic.mjs && node tools/verify-replay.mjs",
     "sync-sw": "node tools/sync-sw.mjs",
+    "build:playgama": "node tools/build-playgama.mjs",
     "start": "node server/src/index.js"
   },
   "dependencies": {

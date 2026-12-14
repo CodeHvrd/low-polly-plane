@@ -683,7 +683,12 @@ function addRocks(list, _rngIgnorado, nextId, desde, hasta) {
          * la ALTURA de la roca (no el radio, que define el ancho) para que siempre
          * queden varios metros libres por encima.
          */
-        const radio = rng.range(2.2, 5.0) * (1 + progress * 0.35);
+        /*
+         * Acotar `progress` a 1: sin tope, a 35 km (progress ≈ 14) las rocas
+         * crecían 6× hasta ~30 m de ancho, igual que ya se acotó en `buildTree`
+         * y `buildObstacle`.
+         */
+        const radio = rng.range(2.2, 5.0) * (1 + Math.min(progress, 1) * 0.35);
 
         /*
          * ── La altura se sortea UNA vez y se usa para las dos cosas ──
@@ -710,15 +715,17 @@ function addRocks(list, _rngIgnorado, nextId, desde, hasta) {
           groundY: oy,
           passed: false,
           /*
-           * Un dodecaedro de radio R sobresale ~0.79·R en cada eje horizontal y
-           * menos aún en altura. La caja usa 0.68 y 0.78: apenas por dentro de la
-           * silueta, para que rozar no mate pero tampoco se pueda atravesar.
+           * `rock_chrome.glb` mide 1.90 × 0.96 × 1.73 y se escala `(radius, alto/1.9, radius)`
+           * centrado en `oy + alto*0.35`, así que su techo visual real queda en
+           * `oy + alto*(0.35 + 0.48/1.9) ≈ oy + alto*0.60`. Usar `0.78` dejaba ~20% de
+           * aire invisible por encima de la roca. Con `0.58` la caja coincide con la
+           * cima visible y `isCollidingObstacle` aplica forma de domo elipsoidal.
            */
           aabb: {
             minX: ox - radio * 0.68,
             maxX: ox + radio * 0.68,
             minY: oy,
-            maxY: oy + alto * 0.78,
+            maxY: oy + alto * 0.58,
             minZ: oz - radio * 0.68,
             maxZ: oz + radio * 0.68,
           },
@@ -865,7 +872,7 @@ passZone: { y: centerY, radius: innerRadius - 0.75, halfDepth: halfDepth + 1.2 }
   const isMesa = type === 'mesa';
   const height = (isMesa ? rng.range(5, 8.5) : rng.range(4, 9.5)) * growth;
   const halfZ = (isMesa ? rng.range(4.5, 8) : rng.range(1.6, 3.4)) ;
-  const halfX = (isMesa ? rng.range(4, 7) : rng.range(1.8, 3.2)) * (1 + progress * 0.2);
+  const halfX = (isMesa ? rng.range(4, 7) : rng.range(1.8, 3.2)) * (1 + Math.min(progress, 1) * 0.2);
 
   return {
     id,
@@ -951,6 +958,23 @@ function isCollidingObstacle(ob, x, y, z, radius) {
     const dx = x - ob.x;
     const dz = z - ob.z;
     if ((dx * dx) / (rx * rx) + (dz * dz) / (rz * rz) > 1) {
+      return false;
+    }
+  } else if (ob.type === 'rock') {
+    /*
+     * Silueta de domo/elipsoide para rocas: evita chocar contra las esquinas
+     * superiores invisibles del cubo envolvente al pasar por arriba o rozando
+     * el hombro inclinado de la piedra.
+     */
+    const topMargin = radius * 0.35;
+    if (y > a.maxY + topMargin) return false;
+    const rx = Math.max(0.35, (a.maxX - a.minX) * 0.5) + radius * 0.75;
+    const rz = Math.max(0.35, (a.maxZ - a.minZ) * 0.5) + radius * 0.75;
+    const ry = Math.max(0.35, a.maxY - a.minY) + topMargin;
+    const dx = x - ob.x;
+    const dz = z - ob.z;
+    const ny = Math.max(0, (y - a.minY) / ry);
+    if ((dx * dx) / (rx * rx) + (dz * dz) / (rz * rz) + ny * ny > 1) {
       return false;
     }
   }

@@ -1,0 +1,37 @@
+{
+  "advertisement": {
+    "minimumDelayBetweenInterstitial": 60,
+    "interstitial": {
+      "placements": [
+        {
+          "id": "between_runs_interstitial"
+        }
+      ]
+    },
+    "rewarded": {
+      "placements": [
+        {
+          "id": "result_double_coins"
+        },
+        {
+          "id": "shop_free_coins"
+        }
+      ]
+    },
+    "banner": {
+      "placements": [
+        {
+          "id": "menu_banner"
+        }
+      ]
+    }
+  },
+  "platforms": {
+    "playgama": {},
+    "yandex": {},
+    "poki": {},
+    "crazy_games": {},
+    "telegram": {},
+    "youtube": {}
+  }
+}

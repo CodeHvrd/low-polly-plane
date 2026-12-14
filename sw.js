@@ -22,7 +22,7 @@
  */
 
 /** Subir esto en cada despliegue que cambie archivos. */
-const VERSION = 'papercrash-alpha-1.1.119';
+const VERSION = 'papercrash-alpha-1.1.121';
 
 /** Archivos del juego. Si falta uno, la instalación falla entera. */
 const NUCLEO = [
@@ -86,6 +86,7 @@ const MODULOS = [
   './js/physics/flightModel.js',
   './js/physics/specs.js',
   './js/physics/trajectory.js',
+  './js/platform/playgamaBridge.js',
   './js/ui/aimFeedback.js',
   './js/ui/aircraftSelector.js',
   './js/ui/campaignTutorial.js',
